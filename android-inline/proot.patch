@@ -1,0 +1,50 @@
+diff --git a/THIRD_PARTY_NOTICES.md b/THIRD_PARTY_NOTICES.md
+index 7605d33800cbadfdf7483d3d121e70a232d091ad..28a89435d84105cd10c7c8c9a5a264558ef242bc 100644
+--- a/THIRD_PARTY_NOTICES.md
++++ b/THIRD_PARTY_NOTICES.md
+@@ -509,3 +509,3 @@ APK 内置的 Linux 运行时由 `runtime/build-runtime.sh` 构建，以下组
+ |---|---|---|---|
+-| proot | 5.1.107.105 | Termux（源码 https://github.com/termux/proot） | GPL-2.0（`licenses/proot-COPYING.txt`） |
++| proot | 5.1.107.106 | Termux（源码 https://github.com/termux/proot） | GPL-2.0（`licenses/proot-COPYING.txt`） |
+ | libtalloc | 2.6.0 | Termux | LGPL-3.0-or-later（`licenses/libtalloc-notice.txt`） |
+@@ -518,3 +518,3 @@ APK 内置的 Linux 运行时由 `runtime/build-runtime.sh` 构建，以下组
+
+-GPL / LGPL 组件的对应源码：proot、libtalloc、libandroid-shmem 的二进制取自 Termux 官方 apt 仓库（https://packages.termux.dev/apt/termux-main ），`runtime/build-runtime.sh` 固定了每个 .deb 的 SHA-256。源码分别在 https://github.com/termux/proot （tag `v5.1.107.105`，构建时一并下载并核对哈希）、https://www.samba.org/ftp/talloc/ （2.6.0）、https://github.com/termux/libandroid-shmem （0.7）；Termux 的构建配方在 https://github.com/termux/termux-packages 。本项目对这三个二进制的修改只有上面说的 DT_NEEDED / DT_SONAME 改名。
++GPL / LGPL 组件的对应源码：proot、libtalloc、libandroid-shmem 的二进制取自 Termux 官方 apt 仓库（https://packages.termux.dev/apt/termux-main ），`runtime/build-runtime.sh` 固定了每个 .deb 的 SHA-256。源码分别在 https://github.com/termux/proot （tag `v5.1.107.106`，构建时一并下载并核对哈希）、https://www.samba.org/ftp/talloc/ （2.6.0）、https://github.com/termux/libandroid-shmem （0.7）；Termux 的构建配方在 https://github.com/termux/termux-packages 。本项目对这三个二进制的修改只有上面说的 DT_NEEDED / DT_SONAME 改名。
+
+diff --git a/runtime/build-runtime.sh b/runtime/build-runtime.sh
+index 1f2648986335909d32982652cb936fbd2f561060..003474ab2fcc1c3e80c757ef62352d18240a82c0 100755
+--- a/runtime/build-runtime.sh
++++ b/runtime/build-runtime.sh
+@@ -51,3 +51,3 @@ PNPM_INTEGRITY="${PNPM_INTEGRITY:-sha512-SEVj0wtMKtJ8tIqpT/KzAtvOvI/2vyiBbCWJiG4
+ UBUNTU_VERSION="${UBUNTU_VERSION:-24.04.5}"
+-PROOT_VERSION="5.1.107.105"
++PROOT_VERSION="5.1.107.106"
+ TALLOC_VERSION="2.6.0"
+@@ -80,4 +80,4 @@ declare -A PIN=(
+   [node-v24.22.3-linux-x64.tar.xz]=4f2b175a6d53a5c617a80dba2676238a0688cef28c6da4eba35c7d844e66fcfb
+-  [proot_5.1.107.105_aarch64.deb]=da329490a50b9708d3be17357013cb3cd1c20b84c1849b51d437cb19ea2b1439
+-  [proot_5.1.107.105_x86_64.deb]=34ffe5451db21351365202c4932b0713d668628c34aad4a04046fe2dacc9e388
++  [proot_5.1.107.106_aarch64.deb]=0ac16044ed235e085e9f18ad834ae96220ef46d60a81449b60a65aa18de7c5fa
++  [proot_5.1.107.106_x86_64.deb]=e7d830fac451b3af5de9b86fb1aa593d6b63cd3c31794b794342f80347e60dfc
+   [libtalloc_2.6.0_aarch64.deb]=9e1a28ccd53d96cf3f45ee51275f006f642cada4ee551dc38a1a96d4978d753d
+@@ -89,3 +89,3 @@ declare -A PIN=(
+   # GPL-2.0 source of the proot binary (same archive Termux's build recipe pins); used for COPYING.
+-  [proot-v5.1.107.105.zip]=d41ccba799f2998b19f13b89cf1bcc756cdd1f264f8d74f41fbf6bcf77990971
++  [proot-v5.1.107.106.zip]=e2c0731f03a8b8812217dd51a08e3cb88586ce96d461d1fd2789050509403cda
+ )
+diff --git a/runtime/tests/test_runtime_fetch.py b/runtime/tests/test_runtime_fetch.py
+index d422fb0e9a1f143d5755423dfe036c8c755adbad..73a184a8b6e70309f5b24acd7d0eff0735ef0def 100644
+--- a/runtime/tests/test_runtime_fetch.py
++++ b/runtime/tests/test_runtime_fetch.py
+@@ -344,3 +344,3 @@ os.replace(sys.argv[1], sys.argv[2])
+     def test_pinned_termux_inputs_do_not_require_live_package_index(self):
+-        for pkg, version, pool in (("proot", "5.1.107.105", "p"),
++        for pkg, version, pool in (("proot", "5.1.107.106", "p"),
+                                    ("libtalloc", "2.6.0", "libt"),
+@@ -354,3 +354,4 @@ os.replace(sys.argv[1], sys.argv[2])
+                     before = len(self.calls())
+-                    entry = ('PIN["$TEST_NAME"]="$EXPECTED"\n'
++                    entry = ('[[ "$(pin_of "$TEST_NAME")" =~ ^[0-9a-f]{64}$ ]]\n'
++                             'PIN["$TEST_NAME"]="$EXPECTED"\n'
+                              f'value="$(termux_deb {pkg} {version} {arch})"\nprintf "%s" "$value"')

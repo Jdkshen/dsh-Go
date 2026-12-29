@@ -15,14 +15,17 @@ cd -- "$src"
 [[ $(git rev-parse HEAD) == "$upstream" && -z $(git rev-parse --show-prefix) ]] || {
   echo "Expected a checkout of ccch1mneyyy/dsh-Go@$upstream" >&2; exit 1;
 }
-git diff --quiet HEAD -- app/lib/ui/chat app/lib/plugins/native app/test/chat || {
-  echo 'Existing changes in chat or plugin sources; stopping.' >&2; exit 1;
+git diff --quiet HEAD -- app/lib/ui/chat app/lib/plugins/native app/test/chat \
+  runtime/build-runtime.sh runtime/tests/test_runtime_fetch.py THIRD_PARTY_NOTICES.md || {
+  echo 'Existing changes in files used by the overlay; stopping.' >&2; exit 1;
 }
 for file in app/lib/ui/chat/inline_prompt.dart app/test/chat/composer_inline_prompt_test.dart; do
   [[ ! -e $file && ! -L $file ]] || { echo "Refusing to replace $file" >&2; exit 1; }
 done
-git apply --whitespace=error --check "$patch_dir/composer.patch"
-git apply --whitespace=error "$patch_dir/composer.patch"
+# Termux removed the pinned .105 packages. Update the binaries and matching GPL source together.
+patches=("$patch_dir/composer.patch" "$patch_dir/proot.patch")
+git apply --whitespace=error --check "${patches[@]}"
+git apply --whitespace=error "${patches[@]}"
 install -Dm 644 "$patch_dir/inline_prompt.dart" app/lib/ui/chat/inline_prompt.dart
 install -Dm 644 "$patch_dir/composer_inline_prompt_test.dart" app/test/chat/composer_inline_prompt_test.dart
 git diff --check
