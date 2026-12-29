@@ -1,0 +1,46 @@
+name: Android · 原框空格补全
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'android-inline/**'
+      - '.github/workflows/inline-apk.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-inline-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: android-inline
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+        with:
+          channel: stable
+          flutter-version: '3.47.7'
+          cache: false
+      - run: bash android-inline/build.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: inline-arm64-test-${{ github.run_number }}
+          path: |
+            dist/inline-arm64-test.apk
+            dist/SHA256SUMS.txt
+            dist/upstream.txt
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
