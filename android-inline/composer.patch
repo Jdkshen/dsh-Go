@@ -1,0 +1,287 @@
+diff --git a/app/lib/plugins/native/native_state.dart b/app/lib/plugins/native/native_state.dart
+index 37f2f2758e95b5fe6907398a33a0c4852d5ceec7..0a1be9468b1dd496945087f5589f3405fdfc71d9 100644
+--- a/app/lib/plugins/native/native_state.dart
++++ b/app/lib/plugins/native/native_state.dart
+@@ -22,6 +22,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
+ import 'package:shared_preferences/shared_preferences.dart';
+
+ import '../../l10n/l10n.dart';
++import '../../state/android_features.dart' show operatingSystemProvider;
+ import '../../state/app_info.dart';
+ import '../../state/connection_state.dart';
+ import '../../state/hosts_state.dart';
+@@ -890,16 +891,24 @@ final nativeMessageFencesProvider = Provider.family<List<NativeFence>, String>((
+   ];
+ });
+
++/// The local Chinese Android chat replaces Pocket Tools' separate prompt dock.
++/// This is a presentation choice only; keep pins and plugin settings intact.
++final nativeInlinePromptsProvider = Provider<bool>((ref) =>
++    ref.watch(operatingSystemProvider) == 'android' &&
++    ref.watch(activeHostProvider).isLocal &&
++    ref.watch(nativeLocaleProvider) == 'zh-CN');
++
+ /// Composer docks for [backend]: pinned plugins win (at most [NativeLimits.docksPinnedMax]).
+ final nativeComposerDocksProvider = Provider.family<List<NativeDock>, String>((ref, backend) {
+   final host = ref.watch(activeHostProvider);
++  final inline = backend == 'dsh' && ref.watch(nativeInlinePromptsProvider);
+   final pins = ref.watch(nativeSurfacePinsProvider.select((s) => s[_pinKey(host, NativeSurface.composerDocks)]));
+   final plugins = ref.watch(nativeContributionsProvider).plugins;
+   final items = [
+     for (final p in plugins)
+       if (ref.watch(nativeSurfaceOnProvider((p.package, NativeSurface.composerDocks))))
+         for (final d in p.composerDocks)
+-          if (d.supportsBackend(backend)) d,
++          if (d.supportsBackend(backend) && !(inline && d.package == 'local-pocket-kit' && d.id == 'prompt-fill')) d,
+   ];
+   if (pins != null && pins.isNotEmpty) {
+     items.sort((a, b) {
+diff --git a/app/lib/ui/chat/chat_screen.dart b/app/lib/ui/chat/chat_screen.dart
+index d60229503fea71977f87476a247a90c7043f5079..1d4ce515497f7b190aec849f4fc93d7b7a84066e 100644
+--- a/app/lib/ui/chat/chat_screen.dart
++++ b/app/lib/ui/chat/chat_screen.dart
+@@ -83,6 +83,7 @@ import '../../plugins/native/native_state.dart'
+         nativeAuthorizedBeforeSendPluginsProvider,
+         nativeBridgeProvider,
+         nativeComposerMentionsProvider,
++        nativeInlinePromptsProvider,
+         nativeLocaleProvider,
+         nativePluginTitleProvider;
+ import '../plugins/native/native_before_send_guard.dart';
+@@ -116,6 +117,7 @@ import 'dock/chat_dock.dart';
+ import 'dock/dock_stack.dart';
+ import 'dock/timeline_bar.dart';
+ import 'empty_state.dart';
++import 'inline_prompt.dart';
+ import 'new_chat_options.dart';
+ import 'media/generate_mode.dart';
+ import 'media/generate_sheet.dart';
+@@ -255,6 +257,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
+     },
+   );
+
++  late final _inlinePrompts = InlinePrompts(picker: _mentions);
++
+   /// Dictation into [_input]. Made in [initState], not on first use: a
+   /// read-only conversation never builds the composer, and [dispose] must not
+   /// create it from an unmounted ref.
+@@ -2172,6 +2176,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
+         : ref.watch(mediaCatalogProvider.select((c) => c.resolve(generate.model, generate.kind)?.model));
+     // 引用追问: the passage waiting above this conversation's composer.
+     final quote = ref.watch(composerQuoteProvider.select((quotes) => quotes[_draftKey]));
++    final suggestPrompts = ref.watch(nativeInlinePromptsProvider) &&
++        !isChild && quote == null && generate == null && _preparedPhoneSkill == null;
+     // Mirror _send for ordinary text; attachments, quotes and generation
+     // stay messages even while a question is waiting.
+     final answerInComposer =
+@@ -2620,6 +2626,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
+                           sendSound: false,
+                           controller: _input,
+                           groupId: _composerGroup,
++                          inlinePrompts: suggestPrompts ? _inlinePrompts : null,
+                           // The page's context: Scaffold drops the keyboard inset below.
+                           maxLines: Composer.linesFor(context),
+                           focusNode: _focus,
+diff --git a/app/lib/ui/chat/composer.dart b/app/lib/ui/chat/composer.dart
+index 3cd4398805903ba8ef929db3ca1940ea55b57e1a..a744a5d25a0e6646b86b5d3ee795edb37102436f 100644
+--- a/app/lib/ui/chat/composer.dart
++++ b/app/lib/ui/chat/composer.dart
+@@ -27,6 +27,7 @@ import '../settings/voice_settings_page.dart';
+ import '../theme/app_icons.dart';
+ import '../theme/theme.dart';
+ import 'fullscreen_draft.dart';
++import 'inline_prompt.dart';
+ import 'voice/voice_controller.dart';
+ import 'voice/voice_widgets.dart';
+ import 'widgets/quote_chip.dart' show ClosingTrayChild;
+@@ -69,6 +70,7 @@ class Composer extends StatefulWidget {
+     this.voice,
+     this.onKeyEvent,
+     this.placeholder,
++    this.inlinePrompts,
+     this.waiting = false,
+     this.waitHint,
+     this.runningHint,
+@@ -136,6 +138,9 @@ class Composer extends StatefulWidget {
+   /// by default.
+   final String? placeholder;
+
++  /// Only the local work chat opts in; other users of Composer stay unchanged.
++  final InlinePrompts? inlinePrompts;
++
+   /// An approval or a question is waiting: the stop key steps back (the
+   /// card's button is the one primary key) and the hint stops saying the
+   /// turn is generating.
+@@ -384,6 +389,25 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
+     widget.onStop();
+   }
+
++  InlinePrompts? get _prompts {
++    if (widget.inlinePrompts == null ||
++        widget.fullscreen ||
++        widget.busy ||
++        widget.stopping ||
++        widget.running ||
++        widget.waiting ||
++        widget.waitHint != null ||
++        widget.placeholder != null ||
++        widget.modeLabel != null ||
++        widget.hasAttachments ||
++        !widget.connected ||
++        !widget.sessionReady ||
++        (widget.voice?.phase ?? VoicePhase.idle) != VoicePhase.idle) {
++      return null;
++    }
++    return widget.inlinePrompts;
++  }
++
+   /// Hardware keyboards: Ctrl/⌘+Enter sends; optionally plain Enter does too.
+   /// Shift+Enter remains a new line. IME composition never sends.
+   /// Two consecutive Esc presses within 500 ms stop the turn. The pair is
+@@ -421,6 +445,18 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
+       return KeyEventResult.handled;
+     }
+     if (key != LogicalKeyboardKey.escape) _lastEscape = null;
++    if (key == LogicalKeyboardKey.space &&
++        event is KeyDownEvent &&
++        !keys.isControlPressed &&
++        !keys.isMetaPressed &&
++        !keys.isAltPressed &&
++        !keys.isShiftPressed) {
++      final accepted = _prompts?.accept(widget.controller.value);
++      if (accepted != null) {
++        widget.controller.value = accepted;
++        return KeyEventResult.handled;
++      }
++    }
+     final sendEnter =
+         keys.isControlPressed ||
+         keys.isMetaPressed ||
+@@ -583,6 +619,8 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
+                 !widget.busy && widget.connected && widget.sessionReady && (showStop || !empty || widget.sendWhenEmpty);
+             final emptySend = empty && widget.sendWhenEmpty && !showStop && !showMic && !dictating;
+             final waiting = widget.waiting || widget.waitHint != null;
++            final prompts = _prompts;
++            final hintStyle = textStyle?.copyWith(color: dsh.textTertiary);
+             final hint = switch (phase) {
+               VoicePhase.listening => l10n.chatListeningEllipsis,
+               VoicePhase.transcribing => l10n.chatTranscribingEllipsis,
+@@ -594,7 +632,7 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
+                     : widget.waitHint ??
+                           (widget.running && !waiting
+                               ? widget.runningHint ?? l10n.chatGeneratingSteerHint
+-                              : widget.placeholder ?? themeHint ?? l10n.chatComposerHint),
++                              : widget.placeholder ?? prompts?.emptyHint ?? themeHint ?? l10n.chatComposerHint),
+             };
+             final leading = dictating
+                 ? VoiceCancelKey(key: const ValueKey('voice-cancel'), onPressed: voice!.cancel)
+@@ -646,54 +684,62 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
+                 child: VoicePressTarget(
+                   onStart: holdTarget && !fullscreen ? () => _startVoice(hold: true) : null,
+                   onEnd: (interrupted) => voice?.releaseHold(interrupted: interrupted),
+-                  child: TextField(
+-                    groupId: widget.groupId,
+-                    controller: widget.controller,
+-                    focusNode: widget.focusNode,
+-                    contentInsertionConfiguration: switch (widget.onContentInserted) {
+-                      final onInserted? => ContentInsertionConfiguration(
+-                        onContentInserted: onInserted,
+-                        allowedMimeTypes: const ['image/png', 'image/jpeg', 'image/gif', 'image/webp'],
+-                      ),
+-                      null => null,
+-                    },
+-                    contextMenuBuilder: (context, editableTextState) {
+-                      final onDesktopPaste = widget.onDesktopPaste;
+-                      if (isDesktop && onDesktopPaste != null && !dictating && phase != VoicePhase.starting) {
+-                        return buildDesktopPasteContextMenu(
+-                          context,
+-                          editableTextState,
+-                          onPasteAttachment: onDesktopPaste,
+-                          hasAttachment: widget.hasDesktopClipboardAttachment,
+-                        );
+-                      }
+-                      return AdaptiveTextSelectionToolbar.editableText(editableTextState: editableTextState);
+-                    },
+-                    readOnly: dictating || phase == VoicePhase.starting,
+-                    expands: fullscreen,
+-                    minLines: fullscreen ? null : 1,
+-                    maxLines: fullscreen ? null : widget.maxLines,
+-                    textAlignVertical: fullscreen ? TextAlignVertical.top : null,
+-                    keyboardType: TextInputType.multiline,
+-                    textInputAction: TextInputAction.newline,
+-                    textCapitalization: TextCapitalization.sentences,
+-                    style: textStyle,
+-                    cursorColor: theme.colorScheme.primary,
+-                    decoration: InputDecoration(
+-                      hintText: fullscreen ? l10n.chatComposerHint : hint,
+-                      hintMaxLines: 1,
+-                      hintStyle: theme.textTheme.bodyLarge?.copyWith(
+-                        fontSize: _fontSize,
+-                        color: dsh.textTertiary,
+-                        height: 1.45,
++                  child: CustomPaint(
++                    foregroundPainter: prompts == null || hintStyle == null
++                        ? null
++                        : InlinePromptGhost(
++                            prompts,
++                            widget.controller,
++                            hintStyle,
++                            MediaQuery.textScalerOf(context),
++                            textPad,
++                          ),
++                    child: TextField(
++                      groupId: widget.groupId,
++                      controller: widget.controller,
++                      focusNode: widget.focusNode,
++                      inputFormatters: prompts == null ? null : [prompts],
++                      contentInsertionConfiguration: switch (widget.onContentInserted) {
++                        final onInserted? => ContentInsertionConfiguration(
++                          onContentInserted: onInserted,
++                          allowedMimeTypes: const ['image/png', 'image/jpeg', 'image/gif', 'image/webp'],
++                        ),
++                        null => null,
++                      },
++                      contextMenuBuilder: (context, editableTextState) {
++                        final onDesktopPaste = widget.onDesktopPaste;
++                        if (isDesktop && onDesktopPaste != null && !dictating && phase != VoicePhase.starting) {
++                          return buildDesktopPasteContextMenu(
++                            context,
++                            editableTextState,
++                            onPasteAttachment: onDesktopPaste,
++                            hasAttachment: widget.hasDesktopClipboardAttachment,
++                          );
++                        }
++                        return AdaptiveTextSelectionToolbar.editableText(editableTextState: editableTextState);
++                      },
++                      readOnly: dictating || phase == VoicePhase.starting,
++                      expands: fullscreen,
++                      minLines: fullscreen ? null : 1,
++                      maxLines: fullscreen ? null : widget.maxLines,
++                      textAlignVertical: fullscreen ? TextAlignVertical.top : null,
++                      keyboardType: TextInputType.multiline,
++                      textInputAction: TextInputAction.newline,
++                      textCapitalization: TextCapitalization.sentences,
++                      style: textStyle,
++                      cursorColor: theme.colorScheme.primary,
++                      decoration: InputDecoration(
++                        hintText: fullscreen ? l10n.chatComposerHint : hint,
++                        hintMaxLines: 1,
++                        hintStyle: hintStyle,
++                        filled: false,
++                        isDense: true,
++                        border: InputBorder.none,
++                        enabledBorder: InputBorder.none,
++                        focusedBorder: InputBorder.none,
++                        disabledBorder: InputBorder.none,
++                        contentPadding: EdgeInsets.symmetric(vertical: textPad),
+                       ),
+-                      filled: false,
+-                      isDense: true,
+-                      border: InputBorder.none,
+-                      enabledBorder: InputBorder.none,
+-                      focusedBorder: InputBorder.none,
+-                      disabledBorder: InputBorder.none,
+-                      contentPadding: EdgeInsets.symmetric(vertical: textPad),
+                     ),
+                   ),
+                 ),
